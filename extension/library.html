@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pipebox · 知识库</title>
+  <link rel="stylesheet" href="library.css">
+  <script defer src="core.js"></script>
+  <script defer src="editor.js"></script>
+  <script defer src="library.js"></script>
+</head>
+<body>
+  <header>
+    <div class="identity"><b>pipebox</b><span>知识库</span></div>
+    <div class="tools">
+      <button id="backup">导出备份</button>
+      <button id="import">导入备份</button>
+      <input type="file" id="upload" accept=".json,application/json" hidden>
+      <button id="new" aria-label="新建笔记" class="primary">＋ 新建笔记</button>
+    </div>
+  </header>
+  <div class="workspace">
+    <nav aria-label="知识库导航" id="nav"></nav>
+    <main>
+      <div class="section">
+        <h1 id="title">全部笔记</h1>
+        <div id="folder-tools"></div>
+      </div>
+      <div class="search">
+        <input id="query" type="search" aria-label="搜索" placeholder="全文搜索、#标签 或 site:域名">
+        <select id="sort" aria-label="排序">
+          <option value="updated">最近修改</option>
+          <option value="created">最近创建</option>
+        </select>
+      </div>
+      <div id="message" role="status"></div>
+      <div id="bar"></div>
+      <div id="list"></div>
+      <button id="more" hidden>加载更多</button>
+    </main>
+  </div>
+  <dialog aria-labelledby="dialog-title">
+    <div class="section"><h2 id="dialog-title">编辑笔记</h2><button id="close">关闭</button></div>
+    <div id="edit"></div>
+  </dialog>
+</body>
+</html>
