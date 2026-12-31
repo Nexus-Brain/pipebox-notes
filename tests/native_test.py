@@ -44,7 +44,11 @@ def library_url(context):
 def library_check(page):
     assert page.evaluate('chrome.runtime.getManifest().manifest_version') == 3
     print('Browser:', page.evaluate('navigator.userAgent'), flush=True)
-    print('Extension commands:', page.evaluate('chrome.commands.getAll()'), flush=True)
+    commands={item['name']:item['shortcut'] for item in page.evaluate('chrome.commands.getAll()')}
+    print('Extension commands:', commands, flush=True)
+    if HEADED:
+        assert commands['_execute_action']=='Alt+Shift+N',commands
+        assert commands['library']=='Alt+Shift+L',commands
     page.locator('#new').click()
     page.locator('[name=body]').fill('重载时保留 #1')
     expect(page.locator('.status')).to_have_text('草稿已保存')
@@ -74,7 +78,7 @@ def article(context):
         body=f'<meta charset="utf-8"><title>Pipebox fixture</title><p>{QUOTE}</p>'))
     page.goto(SOURCE)
     page.evaluate('getSelection().selectAllChildren(document.querySelector("p"))')
-    key(page,'p')
+    key(page,'n')
     expect(page.locator('[data-pipebox]')).to_have_count(1, timeout=10000)
     page.wait_for_function('document.activeElement?.hasAttribute("data-pipebox")')
     return page
@@ -110,7 +114,7 @@ def action_check(context, library, url):
     restricted=context.new_page()
     restricted.goto('chrome://version/')
     with context.expect_page(timeout=10000) as fallback:
-        key(restricted,'p')
+        key(restricted,'n')
     expect(fallback.value).to_have_url(url)
     print('PASS library shortcut and fallback on restricted browser page', flush=True)
 

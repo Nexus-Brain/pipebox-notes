@@ -47,7 +47,7 @@ git clone https://github.com/Nexus-Brain/pipebox-notes.git
 
 | 快捷操作 | Windows / Linux | macOS |
 | --- | --- | --- |
-| 打开或收起面板 | `Alt + Shift + P` | `Control + Shift + P` |
+| 打开或收起面板 | `Alt + Shift + N` | `Control + Shift + N` |
 | 打开知识库 | `Alt + Shift + L` | `Control + Shift + L` |
 | 保存当前笔记 | `Ctrl + Enter` | `⌘ + Enter` |
 
