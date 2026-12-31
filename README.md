@@ -111,7 +111,7 @@ Chrome 的部分页面不允许插入扩展面板。在这些页面中会尝试�
 ```sh
 cd pipebox-notes
 node --test tests/core.test.js
-python -m pip install playwright
+python -m pip install playwright==1.56.0
 python -m playwright install chromium
 python tests/ui_test.py
 python tests/regression_test.py
@@ -125,7 +125,15 @@ python tests/native_test.py
 | [回归测试](tests/regression_test.py) | 双窗口、同页选文、收藏夹移除、写入恢复与 327 条数据跨页筛选 |
 | [原生测试](tests/native_test.py) | 在支持加载扩展的完整 Chromium 中验证后台服务和真实本地存储 |
 
-可用环境变量 `CHROME_BIN` 指定 Chromium 可执行文件。本地已通过 20 项逻辑测试和 15 组界面及回归流程。[GitHub Actions](https://github.com/Nexus-Brain/pipebox-notes/actions/workflows/extension-tests.yml) 在隔离的虚拟桌面中使用完整 Chromium 执行原生测试。测试边界和运行结果见[测试报告](docs/TESTING.md)。
+默认使用 Playwright 配套的 Chromium。若环境变量 `CHROME_BIN` 指向系统浏览器，请先清除该变量，或将其指向支持加载解压扩展的 Chromium。
+
+0.1.1 已通过 20 项逻辑测试、9 组界面测试、6 组回归和 4 组原生验证。默认原生脚本覆盖知识库与重启持久化。[GitHub Actions](https://github.com/Nexus-Brain/pipebox-notes/actions/runs/52873916621) 还在独立的 Linux 虚拟桌面中发送真实快捷键，检查选文、两页共享草稿及受限页面回退。完整结果见[测试报告](docs/TESTING.md)。
+
+在安装了 `xdotool`、`xvfb` 和 `xauth` 的 Linux 测试机上，可用下面的命令复测全部原生流程。只在独立虚拟桌面运行键盘测试。
+
+```sh
+PIPEBOX_HEADED=1 xvfb-run -a python tests/native_test.py
+```
 
 ### 代码导航
 
