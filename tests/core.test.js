@@ -97,8 +97,8 @@ test('backup keeps folders, notes, trash and drafts. Import skips duplicate IDs'
   C.apply(db,{type:'draft',id:C.uid(),rev:0,data:{body:'草稿'}});
   const backup=JSON.parse(JSON.stringify(C.exportData(db))),target=C.empty();
   const cmd={type:'import',data:backup};
-  assert.deepEqual(C.apply(target,cmd),{added:2,skipped:0});
-  assert.deepEqual(C.apply(target,cmd),{added:0,skipped:2});
+  assert.deepEqual(C.apply(target,cmd),{added:2,skipped:0,foldersAdded:['技术'],foldersReused:0,foldersSkipped:0});
+  assert.deepEqual(C.apply(target,cmd),{added:0,skipped:2,foldersAdded:[],foldersReused:1,foldersSkipped:0});
   assert(target.notes[0].trash);assert.equal(target.drafts[0].body,'草稿');
   assert.equal(target.notes[0].folder,target.folders[0].id);
 });
@@ -144,4 +144,61 @@ test('folder name conflicts during backup merge do not misfile existing notes',(
   assert.equal(target.folders[0].name,'生活');
   assert.equal(target.folders[1].name,'工作');
   assert.equal(target.notes[0].folder,target.folders[1].id);
+});
+test('technical tag names round-trip through search, batch editing and JSON',()=>{
+  const db=C.empty();
+  const n=add(db,{tagText:'C# F# C #C# c# F C++ #运动/步行#'});
+  assert.deepEqual(n.tags,['C#','F#','C','F','C++','运动/步行']);
+  C.apply(db,{type:'batch',action:'remove',ids:[n.id],labels:'C'});
+  assert(C.matches(n,'#C# #f#'));
+  assert(!C.matches(n,'#C'));
+  assert.deepEqual(C.validateBackup(C.exportData(db)).notes[0].tags,n.tags);
+});
+test('import preview preserves renamed folders and skips stale empty copies',()=>{
+  const db=C.empty();
+  const id=C.apply(db,{type:'folder',name:'工作'});
+  add(db,{folder:id});
+  const data=structuredClone(C.exportData(db));
+  C.apply(db,{type:'folder',name:'2026 工作',id});
+  const current=structuredClone(db);
+  const expected=C.previewImport(db,data);
+  assert.deepEqual(expected,{added:0,skipped:1,foldersAdded:[],foldersReused:0,foldersSkipped:1});
+  assert.deepEqual(C.apply(db,{type:'import',data,expected}),expected);
+  assert.deepEqual(db,current);
+  C.apply(db,{type:'removeFolder',id});
+  C.apply(db,{type:'import',data});
+  assert.equal(db.folders.length,0);
+  assert.equal(db.notes[0].folder,'');
+});
+test('import preview covers empty folders, same-name reuse, remapping and changed plans',()=>{
+  const db=C.empty(), source=C.empty();
+  C.apply(source,{type:'folder',name:'空目录'});
+  const id=C.apply(source,{type:'folder',name:'学习'});
+  add(source,{folder:id});
+  const data=C.exportData(source);
+  const expected=C.previewImport(db,data);
+  assert.deepEqual(expected.foldersAdded,['空目录','学习']);
+  assert.deepEqual(db,C.empty());
+  const local=C.apply(db,{type:'folder',name:'学习'});
+  assert.throws(()=>C.apply(db,{type:'import',data,expected}),/重新确认/);
+  assert.equal(db.notes.length,0);
+  assert.equal(db.folders.length,1);
+  const plan=C.previewImport(db,data);
+  assert.deepEqual(plan.foldersAdded,['空目录']);
+  assert.equal(plan.foldersReused,1);
+  C.apply(db,{type:'import',data,expected:plan});
+  assert.equal(db.notes[0].folder,local);
+});
+test('invalid import timestamps, blank notes and malformed tags fail without partial writes',()=>{
+  const source=C.empty();add(source);add(source);
+  const backup=C.exportData(source);
+  const dest=C.empty();add(dest);
+  const before=structuredClone(dest);
+  for (const bad of [{created:-1},{created:8640000000000001},{updated:0},
+    {title:'  ',quote:'',body:'',url:''},{tags:['C# C']},{tags:['A','a']}]){
+    const data=structuredClone(backup);
+    Object.assign(data.notes[1],bad);
+    assert.throws(()=>C.apply(dest,{type:'import',data}));
+    assert.deepEqual(dest,before);
+  }
 });

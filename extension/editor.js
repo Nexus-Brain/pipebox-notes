@@ -2,7 +2,11 @@
   const C = globalThis.PipeboxCore;
   async function send(cmd) {
     const result = await chrome.runtime.sendMessage(cmd);
-    if (!result?.ok) throw Error(result?.error || '未连接到插件，请刷新后重试');
+    if (!result?.ok) {
+      const error = Error(result?.error || '未连接到插件，请刷新后重试');
+      error.code = result?.code;
+      throw error;
+    }
     return result.value;
   }
   function node(tag, text, cls) {
@@ -105,24 +109,45 @@
         folder:f.folder.value,tagText:tags.value,url:retain?base.url:'',
         source:retain?base.source:''};
     }
+    let lastSaved=draft ? JSON.stringify(values()) : null;
     function queue() {
       const data=values(), n=++seq;
       notice(status,'正在保存草稿…');
       tail=tail.then(async()=>{
+        if (n!==seq) return; // A more recent snapshot is already queued.
+        let snapshot=JSON.stringify(data);
+        if (snapshot===lastSaved && !failure) {
+          notice(status,'草稿已保存');
+          return;
+        }
         try {
-          try {
-            rev=await send({type:'draft',id,rev,parent,parentRev,data});
-          } catch (e) {
-            if (!e.message.startsWith('草稿已在别处更改')) throw e;
-            // Never overwrite another tab's work. Fork this version into a fresh draft.
-            id=C.uid();rev=0;
-            rev=await send({type:'draft',id,rev,parent,parentRev,data});
-            failure=null;
-            notice(status,'其他窗口已更改，已单独保留本草稿');
-            return;
+          let moved=false, forked=false;
+          for (;;) {
+            try {
+              rev=await send({type:'draft',id,rev,parent,parentRev,data});
+              break;
+            } catch (e) {
+              if (e.code==='FOLDER_GONE' && !moved) {
+                const old=data.folder;
+                data.folder='';
+                snapshot=JSON.stringify(data);
+                for (const option of Array.from(select.options)) {
+                  if (option.value===old) option.remove();
+                }
+                const i=folders.findIndex(folder=>folder.id===old);
+                if (i!==-1) folders.splice(i,1);
+                moved=true;
+              } else if (e.code==='DRAFT_CONFLICT' && !forked) {
+                // Only an actual edit can enter this path. Preserve both versions.
+                id=C.uid();rev=0;
+                forked=true;
+              } else throw e;
+            }
           }
+          lastSaved=snapshot;
           failure=null;
-          if (n===seq) notice(status,'草稿已保存');
+          if (n===seq) notice(status,forked?'其他窗口已更改，已单独保留本草稿':
+            moved?'草稿已保存，原收藏夹已移除，已转入待整理':'草稿已保存');
         } catch (e) {
           failure=e;
           if (n===seq) notice(status,'保存失败 · '+e.message,true);
@@ -139,9 +164,12 @@
     }
     async function commit(asCopy=false) {
       if (busy) return;
-      queue();
       lock(true);
       try {
+        // A stale, unchanged draft must pass the worker's revision check.
+        // Only real edits are allowed to fork a conflicting version.
+        await tail;
+        if (failure || lastSaved!==JSON.stringify(values())) queue();
         await flush();
         const result=await send({type:'commit',id,rev,asCopy});
         onSaved(result);
@@ -156,7 +184,7 @@
       }
     });
     if (!draft && !note && page.quote) queue();
-    return {flush, focus:()=>f.body.focus(), busy:()=>busy};
+    return {flush, focus:()=>f.body.focus(), busy:()=>busy, hasDraft:()=>rev>0};
   }
   const css = [
     '*{box-sizing:border-box}button,input,select,textarea{font:inherit;color:inherit}',

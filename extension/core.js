@@ -22,9 +22,12 @@
     const list = Array.isArray(input) ? input.join(' ') : plain(input);
     const unique = new Map();
     for (const s of list.normalize('NFKC').split(/[\s,，、;；]+/u)) {
-      const value = s.replace(/^#+|#+$/g, '');
+      // A leading # introduces a tag. A terminal sharp can be part of a
+      // language name, including #C# and F#. Keep paired #主题# compatible.
+      let value = s.replace(/^#+/g, '');
+      if (s.startsWith('#') && !/^[A-Za-z]#$/.test(value)) value = value.replace(/#+$/g, '');
       if (!value) continue;
-      requireValue(value.length <= 48 && !/[#\u0000-\u001f]/u.test(value),
+      requireValue(value.length <= 48 && !/#.|[\u0000-\u001f]/u.test(value),
         '每个标签限 48 字符，标签中间不能有 #');
       if (!unique.has(fold(value))) unique.set(fold(value), value);
     }
@@ -62,6 +65,7 @@
   }
   const usable = (db, id) => !id || db.folders.some(f => f.id === id);
   const uniqueIds = list => new Set(list.map(x => x.id)).size === list.length;
+  const validTime = ms => Number.isSafeInteger(ms) && ms > 0 && ms < 8640000000000000;
   function validateBackup(data) {
     requireValue(data?.format === 'pipebox-local' && data.version === 1,
       '只支持 Pipebox 本地版 v1 JSON 备份');
@@ -76,11 +80,12 @@
       requireValue(plain(name).trim() && name.length <= 48);
       return {id,name:name.trim()};
     });
+    requireValue(new Set(folders.map(f=>fold(f.name))).size===folders.length,'备份含有重名收藏夹');
     function restore(item, draft) {
       for (const k of ['title','quote','body','source','folder','url'])
         requireValue(typeof item[k] === 'string');
       requireValue(usable(data,item.folder) && (!item.url || safeUrl(item.url)));
-      requireValue(Number.isSafeInteger(item.updated) && item.updated > 0 && item.updated < 8640000000000000);
+      requireValue(validTime(item.updated),'备份中存在无效修改时间');
       const base = {id:item.id, ...fields(item), updated:item.updated, rev:1};
       if (draft) {
         requireValue(typeof item.tagText === 'string');
@@ -88,32 +93,61 @@
       }
       delete base.tagText;
       requireValue(Array.isArray(item.tags) && item.tags.every(t => typeof t === 'string') &&
-        typeof item.trash === 'boolean' && Number.isSafeInteger(item.created));
-      return {...base,tags:tags(item.tags),trash:item.trash,created:item.created};
+        typeof item.trash === 'boolean' && validTime(item.created));
+      requireValue(base.title.trim() || base.body.trim() || base.quote.trim() || base.url,
+        '备份中存在没有标题、摘录、想法和网址的空笔记');
+      const labels=tags(item.tags);
+      requireValue(labels.length===item.tags.length && labels.every((t,i)=>t===item.tags[i]),
+        '备份标签存在重复或不符合格式');
+
+      return {...base,tags:labels,trash:item.trash,created:item.created};
     }
     return {folders,notes:data.notes.map(n => restore(n,false)),drafts:data.drafts.map(d => restore(d,true))};
   }
-  function merge(db, data) {
-    const from = validateBackup(data);
-    const ids = new Map([['','']]);
-    for (const f of from.folders) {
-      const existing = db.folders.find(x => fold(f.name) === fold(x.name));
-      if (!existing && db.folders.some(x => x.id === f.id)) {
-        const old = f.id;
-        f.id = uid();
-        ids.set(old,f.id);
-      } else ids.set(f.id,existing?.id || f.id);
-      if (!existing) db.folders.push(f);
-    }
-    const report = {added:0,skipped:0};
+  // Plan all changes before writing. Folder conflicts matter only for new records.
+  function importPlan(db, data) {
+    const from=validateBackup(data);
+    const changes=empty();
+    const report={added:0, skipped:0, foldersAdded:[], foldersReused:0, foldersSkipped:0};
+    const references=new Set(), incoming=new Set();
     for (const key of ['notes','drafts']) {
-      const seen = new Set(db[key].map(n => n.id));
+      const seen=new Set(db[key].map(n=>n.id));
       for (const n of from[key]) {
+        references.add(n.folder);
         if (seen.has(n.id)) { report.skipped++; continue; }
-        db[key].push({...n,folder:ids.get(n.folder)});
+        incoming.add(n.folder);
+        changes[key].push(n);
         report.added++;
       }
     }
+    const ids=new Map([['','']]);
+    const names=new Map(db.folders.map(f=>[fold(f.name),f.id]));
+    const existingIds=new Set(db.folders.map(f=>f.id));
+    for (const f of from.folders) {
+      const byName=names.get(fold(f.name));
+      if (byName) {
+        ids.set(f.id,byName);
+        report.foldersReused++;
+      } else if (!incoming.has(f.id) && (references.has(f.id) || existingIds.has(f.id))) {
+        // Do not recreate a renamed or removed folder just for skipped records.
+        report.foldersSkipped++;
+      } else {
+        const id=existingIds.has(f.id) ? uid() : f.id;
+        ids.set(f.id,id);
+        changes.folders.push({id,name:f.name});
+        report.foldersAdded.push(f.name);
+      }
+    }
+    for (const n of [...changes.notes,...changes.drafts]) n.folder=ids.get(n.folder);
+    return {changes,report};
+  }
+  const previewImport=(db,data)=>importPlan(db,data).report;
+  function merge(db,data,expected) {
+    const {changes,report}=importPlan(db,data);
+    if (expected) requireValue(
+      Object.keys(report).every(key=>JSON.stringify(expected[key])===JSON.stringify(report[key])),
+      '导入期间知识库已更改，请重新确认预览');
+    for (const key of ['folders','notes','drafts']) db[key]=db[key].concat(changes[key]);
     return report;
   }
   function exportData(db) {
@@ -123,13 +157,22 @@
   function apply(db, cmd) {
     const now = Date.now();
     const draft = db.drafts.find(d => d.id === cmd.id);
-    const checkDraft = () => requireValue((draft?.rev || 0) === cmd.rev,
-      '草稿已在别处更改。请复制当前内容后重新打开。');
+    function checkDraft() {
+      if ((draft?.rev || 0) !== cmd.rev) {
+        const error = Error('草稿已在别处保存或修改。请关闭后重新打开，或编辑后保留另一份。');
+        error.code = 'DRAFT_CONFLICT';
+        throw error;
+      }
+    }
     switch (cmd.type) {
       case 'draft': {
-        checkDraft();
         const data = fields(cmd.data);
-        requireValue(usable(db,data.folder),'收藏夹已更改，请重新选择');
+        if (!usable(db,data.folder)) {
+          const error=Error('该收藏夹已移除');
+          error.code='FOLDER_GONE';
+          throw error;
+        }
+        checkDraft();
         const next = {...data,id:cmd.id,rev:cmd.rev+1,updated:now,
           parent:plain(cmd.parent),parentRev:cmd.parentRev || 0};
         if (draft) Object.assign(draft,next); else db.drafts.push(next);
@@ -173,7 +216,9 @@
       case 'removeFolder':
         requireValue(cmd.id && usable(db,cmd.id),'收藏夹不存在');
         for (const item of [...db.notes,...db.drafts]) {
-          if (item.folder === cmd.id) { item.folder=''; item.rev++; }
+          // The content did not change. Open editors reconcile the removed
+          // folder on their next write without forking an obsolete draft.
+          if (item.folder === cmd.id) item.folder='';
         }
         db.folders = db.folders.filter(f => f.id !== cmd.id);
         return;
@@ -212,9 +257,9 @@
         }
         return count;
       }
-      case 'import': return merge(db,cmd.data);
+      case 'import': return merge(db,cmd.data,cmd.expected);
       default: throw Error('未知操作');
     }
   }
-  globalThis.PipeboxCore = {empty, apply, tags, matches, bounds, safeUrl, fold, uid, exportData, validateBackup};
+  globalThis.PipeboxCore = {empty, apply, tags, matches, bounds, safeUrl, fold, uid, exportData, validateBackup, previewImport};
 })();

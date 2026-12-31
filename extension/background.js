@@ -48,6 +48,6 @@ let tail = store.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
 chrome.runtime.onMessage.addListener((cmd,sender,reply) => {
   const result = tail.then(() => dispatch(cmd,sender));
   tail = result.catch(() => {});
-  result.then(value => reply({ok:true,value}),error => reply({ok:false,error:error.message}));
+  result.then(value => reply({ok:true,value}),error => reply({ok:false,error:error.message,code:error.code}));
   return true;
 });

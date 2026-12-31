@@ -226,11 +226,16 @@
     if (!file) return;
     try {
       const data=JSON.parse(await file.text());
-      const validated=C.validateBackup(data);
-      if (!confirm('导入 '+validated.notes.length+' 条笔记和 '+validated.drafts.length+' 条草稿？相同 ID 跳过，导入的草稿将独立保存。')) return;
-      const report=await send({type:'import',data});
+      const expected=C.previewImport(db,data);
+      const summary=r=>'导入 '+r.added+' 条，跳过 '+r.skipped+' 条重复记录。收藏夹新增 '+
+        r.foldersAdded.length+' 个，复用 '+r.foldersReused+' 个，跳过 '+r.foldersSkipped+' 个。';
+      const names=expected.foldersAdded.slice(0,8).join('、')+(expected.foldersAdded.length>8?'…':'');
+      if (!confirm('备份含 '+data.notes.length+' 条笔记、'+data.drafts.length+' 条草稿。'+
+          summary(expected)+(names?'新增收藏夹为「'+names+'」。':'')+
+          '草稿会独立保存。确认导入？')) return;
+      const report=await send({type:'import',data,expected});
       await reload();choose('all');
-      tell('导入 '+report.added+' 条，跳过 '+report.skipped+' 条重复记录');
+      tell(summary(report));
     } catch(e) {tell('未导入 · '+e.message,true)}
   };
   $('new').onclick=()=>edit();

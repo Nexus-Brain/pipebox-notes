@@ -30,6 +30,7 @@
   const edge=button('',null,'edge');
   edge.setAttribute('aria-label','拖动或按左右箭头调整宽度，双击重置');
   const tab=button('笔记',()=>show(),'tab');
+  tab.onmousedown=e=>e.preventDefault(); // Keep the page selection until show() reads it.
   const minimize=button('−',collapse,'minus');
   minimize.setAttribute('aria-label','收起');
   const brand=node('b','⠿ Pipebox');
@@ -65,6 +66,7 @@
   }
   function persist() {send({type:'layout',value:layout}).catch(showError)}
   function fresh(draft, page=base) {
+    area.oninput=()=>notice(status,'');
     editor=mount(area,{folders,draft,page,
       onClose:()=>{fresh(null,{...base,quote:''});notice(status,'草稿已放弃')},
       onSaved:()=>{fresh(null,{...base,quote:''});notice(status,'已保存到知识库')}}
@@ -78,16 +80,18 @@
     const selection=window.getSelection()?.toString().trim() || '';
     box.hidden=false;tab.hidden=true;draw();
     try {
-      if (!editor || next!==url) {
+      if (!editor || next!==url || !editor.hasDraft()) {
         if (editor) await editor.flush();
         const result=await send({type:'panel',url:next});
-        layout=result.layout;folders=result.folders;url=next;
+        if (!editor || next!==url) layout=result.layout;
+        folders=result.folders;url=next;
         base={url,source:document.title,quote:selection};
         fresh(result.draft);
         notice(status,result.draft && selection?'先恢复了已有草稿，未覆盖原文':'');
       } else {
         const result=await send({type:'panel',url:next});
         folders=result.folders;
+        if (selection) notice(status,'已保留当前草稿，未覆盖原文');
         const picker=area.querySelector('select');
         globalThis.PipeboxUI.options(picker,folders,picker.value);
       }

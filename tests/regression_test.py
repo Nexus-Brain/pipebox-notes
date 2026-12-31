@@ -1,0 +1,159 @@
+"""Regression cases using two tabs with shared storage and the production editor."""
+import json
+import os
+from playwright.sync_api import sync_playwright, expect
+from ui_test import BASE, SHIM, ROOT
+
+
+def check(browser):
+    ctx = browser.new_context(viewport={"width": 1160, "height": 820})
+    ctx.set_default_timeout(4000)
+    errors = []
+    def route(r):
+        name = r.request.url.split("/")[-1]
+        if name in {f.name for f in ROOT.iterdir()}:
+            r.fulfill(path=ROOT/name)
+        else:
+            r.fulfill(content_type="text/html", body='<meta charset="utf-8"><title>示例</title><h1>同页新摘录</h1><p>第一段原文</p>')
+    ctx.route("**/*", route)
+    ctx.add_init_script(script=SHIM+(ROOT/'core.js').read_text()+(ROOT/'background.js').read_text())
+    def tab(path):
+        p=ctx.new_page()
+        p.on('pageerror',lambda e: errors.append(str(e)))
+        p.goto(BASE+path)
+        return p
+    def inject(p):
+        for file in ['core.js','editor.js','panel.js']:
+            p.add_script_tag(path=ROOT/file)
+        expect(p.locator('.editor')).to_be_visible()
+    def records(p,key):
+        return p.evaluate("k=>JSON.parse(localStorage.getItem(k)||'[]')",key)
+    def save(p):
+        p.get_by_role('button',name='保存笔记',exact=True).click()
+    def draft_tab():
+        p=tab('library.html')
+        p.locator('#nav button').filter(has_text='草稿箱').click()
+        p.get_by_text('继续写',exact=True).click()
+        return p
+
+    a=tab("article")
+    inject(a)
+    a.locator('[name=body]').fill("一次录入只保存一条")
+    expect(a.locator('.status')).to_have_text('草稿已保存')
+    other=draft_tab()
+    save(a)
+    expect(a.locator('.alert')).to_have_text('已保存到知识库')
+    save(other)
+    expect(other.locator('dialog .status')).to_contain_text('草稿已在别处')
+    assert len(records(a,'notes'))==1 and not records(a,'drafts')
+    other.close()
+    print('PASS A 同一草稿跨窗口保存两次只生成一条笔记')
+    a.locator('.minus').first.click()
+    a.evaluate("getSelection().selectAllChildren(document.querySelector('h1'))")
+    a.locator('.tab').click()
+    expect(a.locator('[name=quote]')).to_have_value("同页新摘录")
+    expect(a.locator('.status')).to_have_text('草稿已保存')
+    a.locator('.minus').first.click()
+    a.evaluate("getSelection().selectAllChildren(document.querySelector('p'))")
+    inject(a)
+    expect(a.locator('[name=quote]')).to_have_value('同页新摘录')
+    print('PASS B 收起时可重新摘录，未提交的草稿优先')
+    other=draft_tab()
+    a.locator('[name=body]').fill("窗口一")
+    expect(a.locator('.status')).to_have_text("草稿已保存")
+    other.locator('[name=body]').fill('窗口二')
+    expect(other.locator('.status')).to_contain_text('单独保留')
+    assert {d['body'] for d in records(a,'drafts')}=={'窗口一','窗口二'}
+    save(other)
+    expect(other.locator('dialog')).not_to_be_visible()
+    save(a)
+    expect(a.locator('.alert')).to_have_text('已保存到知识库')
+    assert {n['body'] for n in records(a,'notes')}=={'一次录入只保存一条','窗口一','窗口二'}
+    assert not records(a,'drafts')
+    print('PASS C 两个窗口分别修改时，各自内容均保留')
+    other.close()
+    a.on('dialog',lambda d:d.accept("工作") if d.type=="prompt" else d.accept())
+    a.get_by_role("button",name="新建",exact=True).click()
+    a.locator('[name=body]').fill("旧内容")
+    expect(a.locator('.status')).to_have_text('草稿已保存')
+    original=records(a,'drafts')[0]['id']
+    lib=tab('library.html')
+    messages=[]
+    def confirm(dialog):
+        messages.append(dialog.message)
+        dialog.accept()
+    lib.on("dialog",confirm)
+    lib.locator('#nav button').filter(has_text="工作").click()
+    lib.get_by_role("button",name="移除收藏夹").click()
+    expect(lib.locator('#title')).to_have_text("待整理")
+    a.locator('[name=body]').fill("新内容")
+    expect(a.locator('.status')).to_contain_text("已转入待整理")
+    expect(a.locator('[name=folder]')).to_have_value("")
+    assert [d['id'] for d in records(a,'drafts')]==[original]
+    save(a)
+    expect(a.locator('.alert')).to_have_text('已保存到知识库')
+    assert not records(a,'drafts')
+    a.reload()
+    inject(a)
+    expect(a.locator('[name=body]')).to_have_value("")
+    assert any(n['body']=='新内容' and n['folder']=='' for n in records(a,'notes'))
+    print("PASS D 移除收藏夹时保持原草稿身份，保存后旧内容不回流")
+
+    a.evaluate("""() => {
+        const write=chrome.storage.local.set;
+        window.restoreWrites=()=>{chrome.storage.local.set=write};
+        chrome.storage.local.set=async()=>{throw Error('模拟存储写入失败')};
+    }""")
+    a.locator('[name=body]').fill('先失败')
+    expect(a.locator('.status')).to_contain_text('保存失败')
+    a.get_by_label('关闭面板').click()
+    expect(a.locator('.alert')).to_contain_text('模拟存储写入失败')
+    a.evaluate('restoreWrites()')
+    a.locator('[name=body]').fill('后恢复')
+    expect(a.locator('.status')).to_have_text('草稿已保存')
+    expect(a.locator('.alert')).to_be_empty()
+    assert records(a,'drafts')[0]['body']=='后恢复'
+    print("PASS E 存储写入失败时保留内容，重试成功后清理错误提示")
+
+    lib.evaluate('localStorage.clear()')
+    lib.reload()
+    expect(lib.locator('#list .empty')).to_be_visible()
+    def example(i):
+        return dict(id='row-'+str(i),title='示例 '+str(i),body='批量整理',quote='',source='',
+                    url='',tags=['匹配'] if i<121 else ['其他'],folder='',created=10000+i,updated=10000+i,trash=False)
+    data=dict(format='pipebox-local',version=1,notes=[example(i) for i in range(327)],
+              drafts=[],folders=[dict(id='study',name='学习')])
+    file={'name':'backup.json','mimeType':'application/json','buffer':json.dumps(data).encode()}
+    lib.locator('#upload').set_input_files(file)
+    expect(lib.locator('#message')).to_contain_text('导入 327 条')
+    assert '收藏夹新增 1 个' in messages[-1] and '学习' in messages[-1]
+    lib.locator('#query').fill('#匹配')
+    expect(lib.locator('article')).to_have_count(50)
+    lib.check('#choose-all')
+    expect(lib.locator('#bar')).to_contain_text('已选 121 条')
+    lib.locator('#more').click()
+    expect(lib.locator('article input:checked')).to_have_count(100)
+    lib.locator('#bar select').select_option('study')
+    lib.get_by_role('button',name='移动',exact=True).click()
+    expect(lib.locator('#message')).to_contain_text('已处理 121 条')
+    assert all(n['folder']==('study' if '匹配' in n['tags'] else '') for n in records(lib,'notes'))
+    lib.check('#choose-all')
+    lib.get_by_role('button',name='移入回收站').click()
+    expect(lib.locator('article')).to_have_count(0)
+    assert sum(n['trash'] for n in records(lib,'notes'))==121
+    lib.locator('#nav button').filter(has_text='回收站').click()
+    lib.check('#choose-all')
+    lib.get_by_role('button',name='恢复所选').click()
+    expect(lib.locator('article')).to_have_count(0)
+    assert len(records(lib,'notes'))==327 and not any(n['trash'] for n in records(lib,'notes'))
+    print('PASS F 327 条记录中筛选 121 条，跨三页移动、回收和恢复，其他 206 条不受影响')
+    assert not errors, errors
+    ctx.close()
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.getenv('CHROME_BIN') or None, headless=True, args=['--disable-gpu'])
+        try:
+            check(browser)
+        finally:
+            browser.close()
