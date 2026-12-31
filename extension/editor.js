@@ -25,12 +25,13 @@
     select.replaceChildren(new Option('待整理',''));
     for (const f of folders) select.add(new Option(f.name,f.id));
     select.value = selected;
+    if (select.selectedIndex<0) select.value='';
   }
   function notice(el, message, failed=false) {
     el.textContent = message;
     el.classList.toggle('error',failed);
   }
-  function mount(container, {folders, draft, note, page={}, onSaved, onClose}) {
+  function mount(container, {folders, draft, note, page={}, afterSave=false, onSaved, onClose}) {
     const form = node('form',null,'editor');
     const f = {};
     const base = draft || note || page;
@@ -90,6 +91,10 @@
     const actions=node('div',null,'actions');
     const save=button(parent?'保存修改':'保存笔记',null,'primary');
     save.type='submit';save.title='Ctrl / ⌘ + Enter';
+    // A double click can land on the next form. Wait for a new edit,
+    // or an explicit reopen, before allowing a fresh URL-only submission.
+    let awaitingEdit=afterSave;
+    save.disabled=awaitingEdit;
     const discard=button('放弃',async ()=>{
       if (busy || !confirm('放弃当前草稿？已保存的笔记将保留。')) return;
       lock(true);
@@ -110,7 +115,18 @@
         source:retain?base.source:''};
     }
     let lastSaved=draft ? JSON.stringify(values()) : null;
+    function refreshFolders(next) {
+      const unchanged=lastSaved===JSON.stringify(values());
+      folders=next;
+      options(select,folders,select.value);
+      // Removing a folder elsewhere changes the dropdown, not the user's text.
+      if (unchanged) lastSaved=JSON.stringify(values());
+    }
     function queue() {
+      if (awaitingEdit) {
+        awaitingEdit=false;
+        save.disabled=busy;
+      }
       const data=values(), n=++seq;
       notice(status,'正在保存草稿…');
       tail=tail.then(async()=>{
@@ -157,13 +173,14 @@
     function lock(val) {
       busy=val;
       for (const item of form.elements) item.disabled=val;
+      save.disabled=val || awaitingEdit;
     }
     async function flush() {
       await tail;
       if (failure) throw failure;
     }
     async function commit(asCopy=false) {
-      if (busy) return;
+      if (busy || awaitingEdit) return;
       lock(true);
       try {
         // A stale, unchanged draft must pass the worker's revision check.
@@ -184,7 +201,7 @@
       }
     });
     if (!draft && !note && page.quote) queue();
-    return {flush, focus:()=>f.body.focus(), busy:()=>busy, hasDraft:()=>rev>0};
+    return {flush, refreshFolders, focus:()=>f.body.focus(), busy:()=>busy, hasDraft:()=>!!rev};
   }
   const css = [
     '*{box-sizing:border-box}button,input,select,textarea{font:inherit;color:inherit}',

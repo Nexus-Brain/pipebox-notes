@@ -65,11 +65,11 @@
     tab.style.right=r.mode==='left'?'auto':'0';
   }
   function persist() {send({type:'layout',value:layout}).catch(showError)}
-  function fresh(draft, page=base) {
+  function fresh(draft, page=base, afterSave=false) {
     area.oninput=()=>notice(status,'');
-    editor=mount(area,{folders,draft,page,
+    editor=mount(area,{folders,draft,page,afterSave,
       onClose:()=>{fresh(null,{...base,quote:''});notice(status,'草稿已放弃')},
-      onSaved:()=>{fresh(null,{...base,quote:''});notice(status,'已保存到知识库')}}
+      onSaved:()=>{fresh(null,{...base,quote:''},true);notice(status,'已保存到知识库')}}
     );
     area.scrollTop=0;
   }
@@ -92,8 +92,7 @@
         const result=await send({type:'panel',url:next});
         folders=result.folders;
         if (selection) notice(status,'已保留当前草稿，未覆盖原文');
-        const picker=area.querySelector('select');
-        globalThis.PipeboxUI.options(picker,folders,picker.value);
+        editor.refreshFolders(folders);
       }
       draw();
       editor.focus();

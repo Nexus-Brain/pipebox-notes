@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Pipebox 笔记 · 本地版",
   "description": "在当前网页旁记笔记，按收藏夹和标签整理，全文搜索并备份到本机。",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minimum_chrome_version": "114",
   "permissions": ["activeTab", "scripting", "storage", "unlimitedStorage"],
   "background": { "service_worker": "background.js" },

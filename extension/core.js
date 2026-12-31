@@ -89,7 +89,9 @@
       const base = {id:item.id, ...fields(item), updated:item.updated, rev:1};
       if (draft) {
         requireValue(typeof item.tagText === 'string');
-        return {...base, parent:'', parentRev:0};
+        // Keep the durable ID for backup deduplication. A restored copy
+        // must never accept an editor's revision from before the restore.
+        return {...base,rev:uid(),parent:'',parentRev:0};
       }
       delete base.tagText;
       requireValue(Array.isArray(item.tags) && item.tags.every(t => typeof t === 'string') &&
@@ -108,7 +110,7 @@
   function importPlan(db, data) {
     const from=validateBackup(data);
     const changes=empty();
-    const report={added:0, skipped:0, foldersAdded:[], foldersReused:0, foldersSkipped:0};
+    const report={added:0, skipped:0, foldersAdded:[], foldersReused:0, foldersSkipped:0, folderPlan:[]};
     const references=new Set(), incoming=new Set();
     for (const key of ['notes','drafts']) {
       const seen=new Set(db[key].map(n=>n.id));
@@ -127,12 +129,15 @@
       const byName=names.get(fold(f.name));
       if (byName) {
         ids.set(f.id,byName);
+        report.folderPlan.push([f.id,'reuse',byName]);
         report.foldersReused++;
       } else if (!incoming.has(f.id) && (references.has(f.id) || existingIds.has(f.id))) {
         // Do not recreate a renamed or removed folder just for skipped records.
+        report.folderPlan.push([f.id,'skip']);
         report.foldersSkipped++;
       } else {
         const id=existingIds.has(f.id) ? uid() : f.id;
+        report.folderPlan.push([f.id,id===f.id?'new':'remap']);
         ids.set(f.id,id);
         changes.folders.push({id,name:f.name});
         report.foldersAdded.push(f.name);
@@ -173,7 +178,7 @@
           throw error;
         }
         checkDraft();
-        const next = {...data,id:cmd.id,rev:cmd.rev+1,updated:now,
+        const next = {...data,id:cmd.id,rev:uid(),updated:now,
           parent:plain(cmd.parent),parentRev:cmd.parentRev || 0};
         if (draft) Object.assign(draft,next); else db.drafts.push(next);
         return next.rev;

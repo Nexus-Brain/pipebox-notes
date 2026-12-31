@@ -51,25 +51,27 @@ test('layout bounds floating and docked panels on every viewport',()=>{
 });
 test('draft revisions reject stale saves and repeated commit',()=>{
   const db=C.empty(), id=C.uid(),cmd={type:'draft',data:{body:'旧'},id,rev:0};
-  C.apply(db,cmd);C.apply(db,{...cmd,data:{body:'新'},rev:1});
+  const first=C.apply(db,cmd);
+  const rev=C.apply(db,{...cmd,data:{body:'新'},rev:first});
+  assert.notEqual(rev,first);
   assert.throws(()=>C.apply(db,cmd));
-  const commit={type:'commit',id,rev:2};
+  const commit={type:'commit',id,rev};
   assert.equal(C.apply(db,commit).body,'新');
   assert.throws(()=>C.apply(db,commit));assert.equal(db.drafts.length,0);
 });
 test('empty or invalid input never deletes its draft',()=>{
   const db=C.empty(),id=C.uid();
-  C.apply(db,{type:'draft',data:{},id,rev:0});
-  assert.throws(()=>C.apply(db,{type:'commit',id,rev:1}));
+  const rev=C.apply(db,{type:'draft',data:{},id,rev:0});
+  assert.throws(()=>C.apply(db,{type:'commit',id,rev}));
   assert.equal(db.drafts.length,1);
-  C.apply(db,{type:'discard',id,rev:1});
+  C.apply(db,{type:'discard',id,rev});
   assert(!db.drafts.length);
 });
 test('concurrent edit detects changed note and permits a separate copy',()=>{
   const db=C.empty(), n=add(db),id=C.uid();
-  C.apply(db,{type:'draft',id,rev:0,parent:n.id,parentRev:n.rev,data:{body:'我的修改'}});
+  const rev=C.apply(db,{type:'draft',id,rev:0,parent:n.id,parentRev:n.rev,data:{body:'我的修改'}});
   C.apply(db,{type:'batch',action:'add',ids:[n.id],labels:'重要'});
-  const cmd={type:'commit',id,rev:1};
+  const cmd={type:'commit',id,rev};
   assert.throws(()=>C.apply(db,cmd));
   C.apply(db,{...cmd,asCopy:true});
   assert.equal(db.notes.length,2);assert.deepEqual(db.notes[0].tags,['重要']);
@@ -97,8 +99,8 @@ test('backup keeps folders, notes, trash and drafts. Import skips duplicate IDs'
   C.apply(db,{type:'draft',id:C.uid(),rev:0,data:{body:'草稿'}});
   const backup=JSON.parse(JSON.stringify(C.exportData(db))),target=C.empty();
   const cmd={type:'import',data:backup};
-  assert.deepEqual(C.apply(target,cmd),{added:2,skipped:0,foldersAdded:['技术'],foldersReused:0,foldersSkipped:0});
-  assert.deepEqual(C.apply(target,cmd),{added:0,skipped:2,foldersAdded:[],foldersReused:1,foldersSkipped:0});
+  assert.deepEqual(C.apply(target,cmd),{added:2,skipped:0,foldersAdded:['技术'],foldersReused:0,foldersSkipped:0,folderPlan:[[folder,'new']]});
+  assert.deepEqual(C.apply(target,cmd),{added:0,skipped:2,foldersAdded:[],foldersReused:1,foldersSkipped:0,folderPlan:[[folder,'reuse',folder]]});
   assert(target.notes[0].trash);assert.equal(target.drafts[0].body,'草稿');
   assert.equal(target.notes[0].folder,target.folders[0].id);
 });
@@ -162,7 +164,7 @@ test('import preview preserves renamed folders and skips stale empty copies',()=
   C.apply(db,{type:'folder',name:'2026 工作',id});
   const current=structuredClone(db);
   const expected=C.previewImport(db,data);
-  assert.deepEqual(expected,{added:0,skipped:1,foldersAdded:[],foldersReused:0,foldersSkipped:1});
+  assert.deepEqual(expected,{added:0,skipped:1,foldersAdded:[],foldersReused:0,foldersSkipped:1,folderPlan:[[id,'skip']]});
   assert.deepEqual(C.apply(db,{type:'import',data,expected}),expected);
   assert.deepEqual(db,current);
   C.apply(db,{type:'removeFolder',id});
@@ -201,4 +203,36 @@ test('invalid import timestamps, blank notes and malformed tags fail without par
     assert.throws(()=>C.apply(dest,{type:'import',data}));
     assert.deepEqual(dest,before);
   }
+});
+test('restored draft retains its ID and rejects stale edit, discard and commit',()=>{
+  const db=C.empty(), id=C.uid();
+  const first=C.apply(db,{type:'draft',id,rev:0,data:{body:'初稿'}});
+  const last=C.apply(db,{type:'draft',id,rev:first,data:{body:'重要更改'}});
+  const data=structuredClone(C.exportData(db));
+  C.apply(db,{type:'discard',id,rev:last});
+  C.apply(db,{type:'import',data});
+  const recovered=structuredClone(db);
+  for (const rev of [first,last,1]) {
+    for (const type of ['draft','discard','commit']) {
+      assert.throws(()=>C.apply(db,{type,id,rev,data:{body:'旧内容'}}),{code:'DRAFT_CONFLICT'});
+      assert.deepEqual(db,recovered);
+    }
+  }
+  assert.equal(C.apply(db,{type:'import',data}).skipped,1);
+  const note=C.apply(db,{type:'commit',id,rev:db.drafts[0].rev});
+  assert.equal(note.body,'重要更改');
+});
+test('a changed folder ID requires new import confirmation even if counts match',()=>{
+  const source=C.empty(), db=C.empty(), name='工作';
+  const folder=C.apply(source,{type:'folder',name});
+  add(source,{folder});
+  const old=C.apply(db,{type:'folder',name});
+  const data=C.exportData(source), expected=C.previewImport(db,data);
+  C.apply(db,{type:'folder',id:old,name:'归档'});
+  const current=C.apply(db,{type:'folder',name});
+  const before=structuredClone(db);
+  assert.throws(()=>C.apply(db,{type:'import',data,expected}),/重新确认/);
+  assert.deepEqual(db,before);
+  C.apply(db,{type:'import',data,expected:C.previewImport(db,data)});
+  assert.equal(db.notes[0].folder,current);
 });
