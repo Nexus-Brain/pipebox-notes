@@ -129,7 +129,7 @@ python tests/native_test.py
 
 默认使用 Playwright 配套的 Chromium。若环境变量 `CHROME_BIN` 指向系统浏览器，请先清除该变量，或将其指向支持加载解压扩展的 Chromium。
 
-0.1.1 已通过 20 项逻辑测试、9 组界面测试、6 组回归和 4 组原生验证。默认原生脚本覆盖知识库与重启持久化。[GitHub Actions](https://github.com/Nexus-Brain/pipebox-notes/actions/runs/52873916621) 还在独立的 Linux 虚拟桌面中发送真实快捷键，检查选文、两页共享草稿及受限页面回退。完整结果见[测试报告](docs/TESTING.md)。
+0.1.2 已通过 22 项逻辑测试、9 组界面测试、9 组回归和 4 组原生验证。默认原生脚本覆盖知识库与重启持久化。[GitHub Actions](https://github.com/Nexus-Brain/pipebox-notes/actions/runs/52874665429) 还在独立的 Linux 虚拟桌面中发送真实快捷键，检查选文、两页共享草稿及受限页面回退。完整结果见[测试报告](docs/TESTING.md)。
 
 在安装了 `xdotool`、`xvfb` 和 `xauth` 的 Linux 测试机上，可用下面的命令复测全部原生流程。只在独立虚拟桌面运行键盘测试。
 
