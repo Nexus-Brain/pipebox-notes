@@ -127,6 +127,19 @@ def check(browser):
     lib.locator('#upload').set_input_files(file)
     expect(lib.locator('#message')).to_contain_text('导入 327 条')
     assert '收藏夹新增 1 个' in messages[-1] and '学习' in messages[-1]
+    before={n['id']:n for n in records(lib,'notes')}
+    unaffected={k:v for k,v in before.items() if '匹配' not in v['tags']}
+    assert len(before)==327 and len(unaffected)==206
+    def check_batch(trashed):
+        current={n['id']:n for n in records(lib,'notes')}
+        assert current.keys()==before.keys()
+        for key, note in current.items():
+            if key in unaffected:
+                assert note==unaffected[key]
+            else:
+                assert note['folder']=='study' and note['trash']==trashed
+                for field in ('title','body','tags','created','quote','url','source'):
+                    assert note[field]==before[key][field]
     lib.locator('#query').fill('#匹配')
     expect(lib.locator('article')).to_have_count(50)
     lib.check('#choose-all')
@@ -136,16 +149,16 @@ def check(browser):
     lib.locator('#bar select').select_option('study')
     lib.get_by_role('button',name='移动',exact=True).click()
     expect(lib.locator('#message')).to_contain_text('已处理 121 条')
-    assert all(n['folder']==('study' if '匹配' in n['tags'] else '') for n in records(lib,'notes'))
+    check_batch(False)
     lib.check('#choose-all')
     lib.get_by_role('button',name='移入回收站').click()
     expect(lib.locator('article')).to_have_count(0)
-    assert sum(n['trash'] for n in records(lib,'notes'))==121
+    check_batch(True)
     lib.locator('#nav button').filter(has_text='回收站').click()
     lib.check('#choose-all')
     lib.get_by_role('button',name='恢复所选').click()
     expect(lib.locator('article')).to_have_count(0)
-    assert len(records(lib,'notes'))==327 and not any(n['trash'] for n in records(lib,'notes'))
+    check_batch(False)
     print('PASS F 327 条记录中筛选 121 条，跨三页移动、回收和恢复，其他 206 条不受影响')
     assert not errors, errors
     ctx.close()

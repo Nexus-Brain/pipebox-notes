@@ -27,17 +27,22 @@ jobs:
           python-version: '3.12'
       - name: Test data and worker logic
         run: node --test tests/core.test.js
-      - name: Install browser test tools
+      - name: Install Playwright
+        run: python -m pip install --disable-pip-version-check playwright==1.56.0
+      - name: Install Chromium and headless shell
+        timeout-minutes: 4
+        run: python -m playwright install chromium
+      - name: Set up virtual display and keyboard
+        timeout-minutes: 3
         run: |
-          python -m pip install playwright==1.56.0
-          python -m playwright install --with-deps chromium
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
           sudo apt-get install -y --no-install-recommends xdotool xvfb xauth fonts-noto-cjk
+      - name: Exercise panel and library
+        run: |
+          python tests/ui_test.py
+          python tests/regression_test.py
       - name: Check native extension in Chromium with a clean profile
         env:
           PIPEBOX_HEADED: "1"
           DEBUG: "pw:browser"
         run: xvfb-run -a python tests/native_test.py
-      - name: Exercise panel and library
-        run: |
-          python tests/ui_test.py
-          python tests/regression_test.py
