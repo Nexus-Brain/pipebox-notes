@@ -16,8 +16,10 @@ BODY = '原生扩展笔记 #root'
 
 
 def launch(pw, profile):
+    binary=os.getenv('CHROME_BIN') or pw.chromium.executable_path
+    print('Chromium binary:',binary,flush=True)
     return pw.chromium.launch_persistent_context(
-        profile, channel='chromium', executable_path=os.getenv('CHROME_BIN') or None,
+        profile, channel='chromium', executable_path=binary,
         headless=not HEADED, locale='zh-CN',
         ignore_default_args=['--disable-extensions'],
         args=[f'--disable-extensions-except={EXTENSION}', f'--load-extension={EXTENSION}'])

@@ -15,6 +15,10 @@ jobs:
   chromium:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    env:
+      # Hosted runners set this to system Google Chrome. Use Playwright's
+      # matching Chromium build, which supports loading unpacked extensions.
+      CHROME_BIN: ""
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -44,5 +48,4 @@ jobs:
       - name: Check native extension in Chromium with a clean profile
         env:
           PIPEBOX_HEADED: "1"
-          DEBUG: "pw:browser"
         run: xvfb-run -a python tests/native_test.py
