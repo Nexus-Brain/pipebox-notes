@@ -23,6 +23,22 @@ def launch(pw, profile):
         args=[f'--disable-extensions-except={EXTENSION}', f'--load-extension={EXTENSION}'])
 
 
+def library_url(context):
+    # A fresh profile can finish registering the worker before Playwright
+    # attaches. Verify the installed extension, then wake it via the UI.
+    manager=context.new_page()
+    manager.goto('chrome://extensions/')
+    item=manager.locator('extensions-item').filter(has_text='Pipebox')
+    try:
+        expect(item).to_have_count(1,timeout=15000)
+        extension_id=item.get_attribute('id')
+        assert extension_id
+        print('Installed Pipebox:',extension_id,flush=True)
+        return f'chrome-extension://{extension_id}/library.html'
+    finally:
+        manager.close()
+
+
 def library_check(page):
     assert page.evaluate('chrome.runtime.getManifest().manifest_version') == 3
     print('Browser:', page.evaluate('navigator.userAgent'), flush=True)
@@ -45,6 +61,8 @@ def key(page, letter):
     # The dedicated display is created by xvfb-run. Browser-level shortcuts
     # need OS input; dispatching a DOM KeyboardEvent cannot grant activeTab.
     page.bring_to_front()
+    subprocess.run(['xdotool','search','--onlyvisible','--class','[Cc]hromium',
+                    'windowfocus','--sync','%1'],check=True)
     subprocess.run(['xdotool','key','--clearmodifiers','--delay','90','alt+shift+'+letter],check=True)
 
 
@@ -99,12 +117,12 @@ def run():
     with TemporaryDirectory() as profile, sync_playwright() as pw:
         context=launch(pw,profile)
         try:
-            worker=(context.service_workers or [context.wait_for_event('serviceworker',timeout=15000)])[0]
-            assert worker.url.startswith('chrome-extension://')
-            url=worker.url.replace('background.js','library.html')
+            url=library_url(context)
             library=context.new_page()
+            library.on('pageerror',lambda error:print('Library error:',error,flush=True))
             library.goto(url)
             library_check(library)
+            assert any(w.url==url.replace('library.html','background.js') for w in context.service_workers)
             if HEADED:
                 action_check(context,library,url)
         finally:

@@ -35,6 +35,7 @@ jobs:
       - name: Check native extension in Chromium with a clean profile
         env:
           PIPEBOX_HEADED: "1"
+          DEBUG: "pw:browser"
         run: xvfb-run -a python tests/native_test.py
       - name: Exercise panel and library
         run: |
